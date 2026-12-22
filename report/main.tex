@@ -1,0 +1,386 @@
+\documentclass[10pt]{article}
+\usepackage[letterpaper,margin=0.9in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{placeins}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{cite}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!55!black,citecolor=blue!55!black,urlcolor=blue!55!black]{hyperref}
+
+\graphicspath{{figures/}}
+\captionsetup{font=small,labelfont=bf,skip=4pt}
+\titlespacing*{\section}{0pt}{8pt plus 2pt minus 2pt}{3pt}
+\titlespacing*{\subsection}{0pt}{6pt plus 2pt minus 2pt}{2pt}
+\setlist{nosep,leftmargin=1.4em}
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\intextsep}{6pt plus 2pt minus 2pt}
+
+% Schedule names match the names used in the code.
+\newcommand{\sch}[1]{\textsf{#1}}
+\newcommand{\ci}[2]{[$#1$, $#2$]}
+\newcommand{\sd}[1]{{\scriptsize$\,\pm\,#1$}}
+
+\begin{document}
+
+\begin{center}
+{\LARGE\bfseries When Should a Network See the Counterexamples?\\[3pt]
+\Large Timing and Shortcut Learning at a Fixed Exposure Budget\par}
+\vspace{7pt}
+{\large Viral Dalal \quad Shashwat Nimesh Shah \quad Aditya Patil}\\[2pt]
+CS-GY 6953 Deep Learning, Fall 2026, Project 3 \quad NYU Tandon School of Engineering\\[2pt]
+Code: \url{https://github.com/Viral0401/DeepLearning_Project_3}
+\end{center}
+
+\begin{quote}
+\small\textbf{Abstract.}
+Classifiers often rely on shortcuts, such as recognizing a waterbird by the water behind it. Showing the few training images that break the shortcut more often is a common remedy, but it leaves a question open: \emph{when} should they be shown? We hold the total number of counterexample presentations fixed and change only their timing. On Waterbirds with a ResNet-18, placing the whole budget in the first quarter of training gives 45.9\% worst-group accuracy, and placing it in the last quarter gives 74.1\%, against 54.0\% for standard training. The last-quarter schedule also leads all other schedules with ResNet-50. We then test how far this goes. A cosine learning rate reverses one of our comparisons, choosing the best validation checkpoint removes another, and on a subset of CelebA the last quarter beats the first quarter but not standard training. Freezing experiments show that either the last layer or the backbone can produce the gain, but only updates to the backbone preserve average accuracy. Timing is therefore a real and inexpensive lever, with limits that we describe.
+\end{quote}
+
+\textbf{Contributions.}
+\emph{Viral Dalal} led the main study in this report: the design and execution of the Waterbirds and CelebA experiments, the DFR reproduction and group DRO baseline, the robustness, freezing and memorization experiments, and their analysis. In the pilot study, Viral covered the CNN, residual network and MLP experiments.
+\emph{Shashwat Nimesh Shah} covered the original research question, the equal-budget exposure schedules and the matched final-epoch controls of the pilot study, which the main study builds on, and set up the original pilot repository.
+\emph{Aditya Patil} covered the prediction audits, the cross-dataset comparisons and the failure-case visualizations of the pilot study.
+
+\section{Introduction}
+
+A network that has learned a shortcut can look excellent on average and still fail on a predictable set of inputs~\cite{geirhos2020}. In the Waterbirds benchmark~\cite{sagawa2020dro}, 95\% of training waterbirds appear on water and 95\% of landbirds on land. Our standard ResNet-18 reaches 96.5\% average accuracy but only 54.0\% on waterbirds placed on land backgrounds.
+
+The training set does contain images that contradict the shortcut, 240 out of 4{,}795. We call these \emph{counterexamples}. Methods that use group labels generally show or weight them more heavily throughout training~\cite{sagawa2020dro,idrissi2022}. Much less is said about \emph{when} they matter, and existing results point in different directions. Deep feature reweighting (DFR) uses balanced data only at the end, on the last layer~\cite{kirichenko2023}. Progressive data expansion uses balanced data at the very start~\cite{deng2023}. These methods differ in many ways at once, so they do not isolate timing. We ask:
+
+\begin{quote}
+\emph{If the total number of counterexample presentations is fixed, does it matter whether a network sees them early, late, or evenly throughout training?}
+\end{quote}
+
+Our contributions are:
+\begin{itemize}
+\item an equal-budget protocol in which schedules differ only in timing, evaluated with ten paired seeds;
+\item evidence that concentrating counterexamples at the end is best on Waterbirds, for two architectures;
+\item tests that mark the limits of this result: learning-rate decay, checkpoint selection, and a second dataset;
+\item interventions that ask \emph{why}: freezing parts of the network, and controlling how fresh the images are.
+\end{itemize}
+
+\section{Prior work}
+
+\textbf{Group robustness.} Sagawa et al.~\cite{sagawa2020dro} introduced Waterbirds and group DRO, which minimizes the loss of the worst group, and showed that it needs strong regularization to generalize. Just Train Twice~\cite{liu2021jtt} avoids training group labels by upweighting examples that a first model gets wrong. Idrissi et al.~\cite{idrissi2022} found that simply balancing the data is competitive with more complex methods.
+
+\textbf{Retraining the last layer.} Kirichenko et al.~\cite{kirichenko2023} showed that standard training already learns useful core features, and that refitting only the last layer on a small balanced set removes much of the shortcut. Izmailov et al.~\cite{izmailov2022} confirmed that features from standard training are competitive with those of specialized methods. This is the result that we reproduce.
+
+\textbf{Training dynamics.} Two findings are close to ours. Idrissi et al.\ report that reweighting methods peak early in worst-group accuracy and then degrade, and LaBonte et al.~\cite{labonte2024} attribute a similar collapse under class-balanced upsampling to overfitting the minority group. Sagawa et al.~\cite{sagawa2020over} link the problem to models memorizing minority examples. We do not claim to have discovered this degradation. Those studies generally hold the sampling rate constant over training. We instead vary the timing at a fixed total, which separates \emph{when} counterexamples appear from \emph{how many} there are. More broadly, early training can shape a network permanently~\cite{achille2019}, and networks can forget examples they once classified correctly~\cite{toneva2019}, so in principle either early or late exposure could win.
+
+\textbf{Our pilot study.} We first studied timing on MNIST with a colored patch as the shortcut. With total patch exposure fixed, introducing the patch gradually gave 32.3 points higher accuracy under conflicting colors than removing it gradually (ten paired seeds, 95\% interval \ci{25.8}{38.9}). The effect did not appear on Fashion-MNIST or with an MLP. That study used small models, and most of its images simply lacked the shortcut and did not contradict it. The present study moves to a standard benchmark, pretrained networks and true counterexamples. The pilot code and results are in the repository.
+
+\section{Methodology}
+
+\subsection{Data and metric}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.86\linewidth]{groups.png}
+\caption{The four Waterbirds groups with their training counts. The middle two are the counterexamples: the background disagrees with the label.}
+\label{fig:groups}
+\end{figure}
+
+\textbf{Waterbirds} (Figure~\ref{fig:groups}) has 4{,}795 training, 1{,}199 validation and 5{,}794 test images. Our main metric is \emph{worst-group accuracy}, the lowest accuracy among the four groups. We also report average accuracy weighted by training group frequency, as is standard for this benchmark. \textbf{CelebA}~\cite{liu2015} is our second dataset. The label is blond hair, gender is the spurious attribute, and blond men are the counterexamples. To keep runs short we use 25{,}701 training images, of which 188 are counterexamples, with the full validation and test splits.
+
+\subsection{Equal-budget schedules}
+
+Every epoch has as many presentations as the training set has images. A schedule decides how many of them are counterexamples in each epoch, and the rest are drawn from the majority groups. Counterexamples repeat when a schedule asks for more than exist. The default Waterbirds budget is 20\%: \textbf{exactly 19{,}180 counterexample presentations} over 20 epochs, divided equally between the two counterexample groups. The code asserts that the totals are identical for all schedules.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.94\linewidth]{schedules.pdf}
+\caption{Share of counterexamples per epoch. Within each panel and across panels, all solid schedules have the same total. \sch{win1} and \sch{win2} (not drawn) place the same budget in epochs 6--10 and 11--15.}
+\label{fig:schedules}
+\end{figure}
+
+Figure~\ref{fig:schedules} shows the schedules. \sch{fixed} is ordinary upsampling. \sch{early} and \sch{late} use one half of training, \sch{fadeout} and \sch{fadein} change linearly, and \sch{win0} to \sch{win3} place the whole budget in one quarter. Standard training (ERM) uses the natural data, with 5\% counterexamples and no group labels.
+
+\subsection{Training, baselines and statistics}
+
+We fine-tune an ImageNet-pretrained ResNet-18~\cite{he2016} for 20 epochs using SGD with learning rate $10^{-3}$, momentum 0.9, weight decay $10^{-4}$, batch size 64 and random horizontal flips. The learning rate is constant in the main experiments so that timing is not confounded with step size. We evaluate the final epoch, so neither validation nor test results select a checkpoint, except where we study that choice directly.
+
+\textbf{Reproduction.} DFR~\cite{kirichenko2023} freezes the trained backbone and fits an L1-regularized logistic regression on group-balanced subsets of the validation set. We follow its procedure: tune the regularization strength on half of the validation set, then average ten fits on balanced subsets of all of it. We also apply DFR to the features of every schedule, which asks whether timing changes the features or only the classifier.
+
+\textbf{Other baselines.} \sch{balanced} draws each group equally often, and \sch{group DRO} adds the online group weighting of Sagawa et al.\ with step size 0.01. Both use our recipe with no extra tuning, and both show 50\% counterexamples, more than our 20\% budget. We keep track of supervision: ERM uses no group labels, the schedules and these two baselines use training group labels, and DFR uses validation group labels.
+
+\begin{table}[t]
+\centering\small
+\caption{All training runs. ResNet-18 with ten seeds unless noted. ``Repeats'' use the seeds and settings of earlier runs, with extra logging.}
+\label{tab:runs}
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Experiment & Question & Runs & Repeats\\
+\midrule
+Main comparison & Does timing matter at a fixed budget? & 60 & \\
+Budget (10\%, 40\%) & Does it depend on how many counterexamples are shown? & 60 & \\
+Window position & Which part of training matters? & 40 & \\
+Checkpoint selection & Does the choice of epoch change the ranking? & 60 & 60\\
+Cosine learning rate & Does it survive learning-rate decay? & 70 & \\
+Freezing & Which part of the network must change? & 20 & \\
+ResNet-50 (5 seeds) & Does it hold for another architecture? & 35 & \\
+Balanced, group DRO & How does it compare with known methods? & 20 & \\
+Memorization & Do fresh counterexamples help more? & 45 & 25\\
+CelebA (5 seeds) & Does it hold on another dataset? & 30 & \\
+\midrule
+Total & & 440 & 85\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Statistics.} Runs that share a seed start from the same weights, so we compare schedules \emph{within} seeds. We report the mean paired difference with a 95\% Student-$t$ interval over ten seeds, or five for ResNet-50 and CelebA. The intervals describe variation between training runs on a fixed test set. They are not corrected for multiple comparisons. Table~\ref{tab:runs} lists all 440 training runs, about four hours on one A100. Of these, 85 repeat earlier seeds only to log more detail, and we do not count them as extra evidence.
+
+\section{Results}
+
+\subsection{Timing changes worst-group accuracy and barely changes the average}
+
+\begin{table}[t]
+\centering\small
+\caption{Waterbirds test accuracy (\%, mean $\pm$ SD) at the final epoch. ``After DFR'' refits the last layer on balanced validation data. The first block uses equal budgets, apart from ERM. The best trained network in each column is in bold. Dashes mark combinations that we did not run.}
+\label{tab:main}
+\begin{tabular}{@{}lccc@{\hskip 16pt}ccc@{}}
+\toprule
+& \multicolumn{3}{c}{ResNet-18 (10 seeds)} & \multicolumn{3}{c}{ResNet-50 (5 seeds)}\\
+\cmidrule(r{12pt}){2-4}\cmidrule{5-7}
+Method & Worst group & Average & After DFR & Worst group & Average & After DFR\\
+\midrule
+ERM & 54.0\sd{3.2} & 96.5 & 87.2\sd{0.4} & 68.2\sd{1.7} & 97.6 & 90.4\sd{0.4}\\
+\sch{early} & 50.8\sd{3.9} & 96.4 & 86.9\sd{0.5} & 68.0\sd{4.1} & 97.4 & 90.3\sd{0.5}\\
+\sch{fadeout} & 55.2\sd{2.9} & 96.5 & 87.1\sd{0.4} & 70.2\sd{1.3} & 97.5 & 90.6\sd{0.2}\\
+\sch{fixed} & 58.2\sd{2.8} & 96.5 & 87.2\sd{0.5} & 72.4\sd{2.0} & 97.6 & 90.8\sd{0.2}\\
+\sch{fadein} & 59.3\sd{2.6} & 96.5 & 87.6\sd{0.8} & 71.7\sd{1.5} & 97.7 & 90.8\sd{0.4}\\
+\sch{late} & 62.3\sd{2.4} & \textbf{96.6} & 87.8\sd{0.4} & 74.4\sd{1.9} & \textbf{97.9} & 90.9\sd{0.2}\\
+\sch{win3} (last quarter) & \textbf{74.1}\sd{1.9} & 96.0 & -- & \textbf{83.3}\sd{1.9} & 97.1 & 91.7\sd{0.5}\\
+\midrule
+\sch{balanced} (50\%) & 64.9\sd{2.8} & 96.5 & -- & -- & -- & --\\
+\sch{group DRO} (50\%) & 65.1\sd{2.8} & 96.4 & -- & -- & -- & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:main} gives the main comparison. The equal-budget schedules differ by up to 23 points in worst-group accuracy, while average accuracy stays within one point. \sch{late} beats \sch{early} on all ten seeds, by 11.5 points \ci{8.8}{14.2}. The ordering is not only about extremes: \sch{late} also beats \sch{fixed}, by 4.0 points \ci{1.3}{6.8}. \sch{early} is no better than ERM, although it shows four times as many counterexamples.
+
+The strongest schedule is \sch{win3}. It gains 20.1 points over ERM \ci{17.1}{23.1} and costs 0.5 points of average accuracy. With our untuned recipe it also exceeds group DRO by 9.1 points \ci{6.6}{11.6}. This does not show that \sch{win3} is better than group DRO in general. With a tuned ResNet-50, group DRO is reported at 91.4\%~\cite{kirichenko2023}, above every schedule here.
+
+\textbf{DFR reproduction.} DFR raises ERM from 68.2\% to 90.4\% with ResNet-50, compared with 74.9\% to 92.9\% in the original paper, which trains for 100 epochs. We reproduce the effect and come within 2.5 points of the final number. With ResNet-18 the gain is even larger, from 54.0\% to 87.2\%.
+
+\begin{table}[t]
+\centering\small
+\caption{Waterbirds test accuracy by group (\%, ResNet-18, mean over ten seeds). The middle two columns are the counterexample groups.}
+\label{tab:groups}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{Landbird} & \multicolumn{2}{c}{Waterbird}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+& on land & on water & on land & on water\\
+\midrule
+ERM & 99.3 & 76.6 & 54.0 & 92.8\\
+\sch{early} & 99.4 & 70.7 & 50.8 & 93.2\\
+\sch{fixed} & 99.3 & 79.9 & 58.2 & 92.2\\
+\sch{late} & 99.2 & 82.8 & 62.3 & 91.9\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Who gains and who pays?} Table~\ref{tab:groups} splits the result by group. Better timing helps \emph{both} counterexample groups: from \sch{early} to \sch{late}, landbirds on water gain 12.1 points and waterbirds on land gain 11.5. The cost falls on waterbirds on water, which lose 1.3 points, because the background no longer helps them as much. Average accuracy hides this exchange, since the two counterexample groups make up only 5\% of its weight.
+
+\subsection{Controlled experiments: budget and position}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.94\linewidth]{ablations.pdf}
+\caption{Controlled experiments on Waterbirds with ResNet-18 (ten seeds, mean $\pm$ SD). (a) The budget varies. (b) The budget is fixed at 20\% and confined to one window.}
+\label{fig:ablations}
+\end{figure}
+
+\textbf{Budget} (Figure~\ref{fig:ablations}a). Raising the budget from 10\% to 40\% lifts \sch{late} by 10.9 points \ci{8.4}{13.3}. For \sch{early} the change is $-1.1$ points \ci{-4.1}{1.9}: four times the exposure brings no measurable benefit.
+
+\textbf{Position} (Figure~\ref{fig:ablations}b). Moving the same budget from the first to the last quarter raises worst-group accuracy steadily, from 45.9\% to 74.1\%. Only the last window beats \sch{fixed}. The first two fall well below ERM, so a budget spent too soon is worse than leaving the data alone.
+
+\subsection{Where the effect holds and where it does not}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.96\linewidth]{forest.pdf}
+\caption{Paired differences with 95\% intervals across all settings. Blue: the interval excludes zero. Hollow gray: it does not. ``Selected epoch'' uses the checkpoint with the best validation worst-group accuracy. R18 and R50 are ResNet-18 and ResNet-50.}
+\label{fig:forest}
+\end{figure}
+
+We tried to break the result in four ways (Figure~\ref{fig:forest}).
+
+\textbf{Learning-rate decay.} With cosine decay the last quarter of training contains only 2.5\% of the total step size, which should penalize late exposure. \sch{win3} nevertheless reaches 75.5\% and \sch{late} still beats \sch{early} by 9.9 points. The fading schedules, however, \emph{reverse}: \sch{fadein} beats \sch{fadeout} by 4.2 points with a constant rate and loses by 5.8 points \ci{4.0}{7.6} with cosine decay. A plain ``later is better'' rule is therefore wrong. Step size explains part of this. If we weight each presentation by the learning rate at that moment, cosine decay gives \sch{fadeout} 1.43 times the exposure of \sch{fixed}, and \sch{fadein} only 0.57 times, which matches the reversal. The same accounting fails for \sch{win3}. It receives only 0.10 times the weighted exposure of \sch{fixed}, yet it is the best schedule. (Its average accuracy does pay more here, at 94.8\% against 96.4\% for ERM.) So the amount of learning done on counterexamples is not what matters most. In \sch{win3} they are all new to the network when they arrive, and nothing comes after them to undo their effect.
+
+\begin{table}[t]
+\centering\small
+\caption{Worst-group accuracy (\%) at the final epoch and at the epoch selected on validation data (ResNet-18, ten seeds). SDs are 0.9 to 4.8. Best in bold. We did not log test accuracy per epoch for \sch{win3} with a constant rate.}
+\label{tab:robust}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{Constant LR} & \multicolumn{2}{c}{Cosine LR}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+& Final & Selected & Final & Selected\\
+\midrule
+ERM & 54.0 & 56.7 & 52.1 & 55.0\\
+\sch{early} & 50.8 & 69.7 & 56.2 & 69.7\\
+\sch{fadeout} & 55.2 & \textbf{70.8} & 61.4 & 70.9\\
+\sch{fixed} & 58.2 & 65.0 & 59.3 & 64.8\\
+\sch{fadein} & 59.3 & 61.7 & 55.6 & 60.9\\
+\sch{late} & 62.3 & 69.5 & 66.1 & 72.7\\
+\sch{win3} & \textbf{74.1} & -- & \textbf{75.5} & \textbf{76.7}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Checkpoint selection} (Table~\ref{tab:robust}). If we keep the epoch with the best validation worst-group accuracy, \sch{early} improves from 50.8\% to 69.7\% and its gap to \sch{late} disappears ($0.2$ points in favor of \sch{early}, \ci{-3.5}{3.9}). The selected epoch for \sch{early} is 2.9 on average. Early exposure thus \emph{does} teach the network the right rule. Further training then removes it. This helps to reconcile our results with methods that put balanced data first~\cite{deng2023}. Selection has a price: it needs validation group labels, and the early checkpoints have about one point lower average accuracy. Even with selection, \sch{win3} remains the best schedule under cosine decay.
+
+\textbf{Architecture.} ResNet-50 gives the same picture for the large effects: \sch{win3} exceeds ERM by 15.1 points \ci{10.9}{19.4} and \sch{late} by 8.9 \ci{4.2}{13.6}. The smaller \sch{late} versus \sch{fixed} gap is not resolved with five seeds.
+
+\begin{figure}[t]
+\begin{minipage}[c]{0.50\linewidth}
+\centering
+\includegraphics[width=\linewidth]{celeba_curves.png}
+\captionof{figure}{CelebA validation worst-group accuracy (mean over five seeds). As on Waterbirds, it jumps when counterexamples first appear and then declines.}
+\label{fig:celeba}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.46\linewidth}
+\centering\small
+\captionof{table}{CelebA subset, ResNet-18, 10\% budget, 12 epochs, five seeds. Worst-group accuracy (\%, mean $\pm$ SD). The average is 94.5 to 94.8 for all methods.}
+\label{tab:celeba}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+& Trained & After DFR\\
+\midrule
+ERM & 41.8\sd{3.1} & \textbf{83.4}\sd{2.5}\\
+\sch{win0} & 33.2\sd{3.2} & 79.8\sd{1.7}\\
+\sch{early} & 36.6\sd{4.0} & 80.4\sd{4.3}\\
+\sch{fixed} & 37.7\sd{3.7} & 79.9\sd{3.4}\\
+\sch{late} & 42.0\sd{5.2} & 81.4\sd{2.8}\\
+\sch{win3} & \textbf{43.8}\sd{2.9} & 81.9\sd{1.2}\\
+\bottomrule
+\end{tabular}
+\end{minipage}
+\end{figure}
+
+\textbf{Second dataset} (Table~\ref{tab:celeba}). On CelebA the first and last quarters again differ clearly: \sch{win3} beats \sch{win0} by 10.6 points \ci{6.7}{14.4} on all five seeds. However, \emph{no schedule clearly beats ERM}. The gain of \sch{win3} is 2.0 points \ci{-2.4}{6.4}, and \sch{fixed} is below ERM on every seed, though its interval also includes zero. With 188 counterexamples each shown about 164 times, repetition may cost more than it helps. This is our clearest negative result. The effect of timing transferred to CelebA, but the benefit of repeating counterexamples did not.
+
+\subsection{Why does late exposure help?}
+
+\begin{table}[t]
+\centering\small
+\caption{Which part of the network must change? All rows use \sch{win3} on Waterbirds (ResNet-18, ten seeds). They share epochs 1--15 and differ in what is updated in epochs 16--20.}
+\label{tab:freeze}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Updated in epochs 16--20 & Worst group & Average & Worst group vs.\ everything\\
+\midrule
+Everything & 74.1\sd{1.9} & 96.0\sd{0.2} & \\
+Last layer only & 74.4\sd{2.1} & 87.9\sd{0.6} & $+0.3$ \ci{-1.9}{2.5}\\
+Backbone only & 71.9\sd{1.1} & 96.0\sd{0.1} & $-2.2$ \ci{-3.0}{-1.4}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Is it only the last layer?} After DFR, all ResNet-18 schedules land between 86.9\% and 87.8\% (Table~\ref{tab:main}). This suggests that timing mostly affects the classifier and barely changes the features. We expected, then, that updating only the last layer in the final window would recover the gain. Table~\ref{tab:freeze} confirms this prediction but shows that it is only half of the story. Updating only the \emph{backbone}, with the last layer frozen, recovers nearly all of the gain too. The two routes are not equivalent. The last layer alone gives up 8 points of average accuracy, while the backbone alone gives up none. A plausible reason is that a linear layer on frozen features mostly trades one group against another, whereas the backbone can change what the features represent.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.94\linewidth]{memory.png}
+\caption{Left: training loss on the 56 waterbird-on-land images (log scale). Right: validation worst-group accuracy. Means over five seeds. \sch{win3} and \sch{late} overlap until epoch 10.}
+\label{fig:memory}
+\end{figure}
+
+\textbf{Forgetting or memorization?} Figure~\ref{fig:memory} shows two patterns. First, robustness jumps in the first epoch with counterexamples and then declines \emph{while they are still being shown}. With cosine decay, the best epoch for \sch{late} is epoch 11, its first with counterexamples, on all ten seeds. Second, once \sch{early} stops showing them, its validation accuracy falls by about 12 points, yet its loss on the same 56 training images stays below 0.01. The network still classifies the counterexamples it has seen but no longer applies the rule to new ones. This looks like memorization and not like simple forgetting. CelebA shows the same pattern (Figure~\ref{fig:celeba}): \sch{win0} starts above 70\% and ends below 30\%, and \sch{win3} loses ground within its own window.
+
+This led to a testable prediction, which we wrote down before running the experiment: counterexamples should help more if they are still \emph{fresh} late in training. \sch{blocks4} divides the counterexample images into four disjoint sets and shows one set per quarter. Compared with \sch{fixed}, it has the same images, the same number per epoch and, up to rounding, the same number of views per image. Worst-group accuracy rises by 2.7 points, in the predicted direction, but the interval \ci{-0.7}{6.1} includes zero. With two sets the difference is 1.3 \ci{-0.9}{3.6}. \textbf{The memorization account is consistent with our data but not established.} We chose not to add seeds until the interval excluded zero, because that would invalidate the test.
+
+\subsection{Failure cases}
+
+\begin{figure}[!ht]
+\centering
+\begin{subfigure}{0.495\linewidth}\centering
+\includegraphics[width=\linewidth]{gradcam_fixed.png}
+\caption{ERM is wrong, \sch{late} is right}
+\end{subfigure}\hfill
+\begin{subfigure}{0.495\linewidth}\centering
+\includegraphics[width=\linewidth]{gradcam_wrong.png}
+\caption{Both are wrong}
+\end{subfigure}
+\caption{Grad-CAM~\cite{selvaraju2017} for waterbirds on land, seed 0. Top: ERM. Bottom: \sch{late}. Red regions contribute most to the predicted class. These are the first four test images of each type.}
+\label{fig:gradcam}
+\end{figure}
+
+With seed 0, ERM misclassifies 301 of the 642 test waterbirds on land, and \sch{late} corrects 68 of these. In the corrected examples (Figure~\ref{fig:gradcam}a) attention moves from bamboo and foliage onto the bird. In the remaining errors (Figure~\ref{fig:gradcam}b) both models look at trees, people or undergrowth, often where the bird is thin, dark or partly hidden. Late exposure reduces the shortcut but does not remove it. Grad-CAM is only a qualitative aid, and eight images cannot show how common each pattern is.
+
+\section{Discussion and limitations}
+
+\begin{table}[!ht]
+\centering\small
+\caption{Summary of the hypotheses we tested and what the evidence supports.}
+\label{tab:claims}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Hypothesis & Key evidence & Verdict\\
+\midrule
+Last-quarter exposure beats first-quarter exposure & Fig.~\ref{fig:ablations}b, Table~\ref{tab:celeba} & Supported on both datasets\\
+Saving counterexamples for the end beats ERM & Tables~\ref{tab:main} and~\ref{tab:celeba} & Waterbirds only\\
+Later is always better & Fading schedules, cosine LR & Rejected\\
+Early exposure teaches nothing useful & Selected epochs, Table~\ref{tab:robust} & Rejected\\
+Only the last layer needs to change & Freezing, Table~\ref{tab:freeze} & Rejected: either part suffices\\
+Repeated counterexamples are memorized & \sch{blocks4}, Figure~\ref{fig:memory} & Consistent, not established\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{What we can claim.} Table~\ref{tab:claims} summarizes the outcome of each test. At a fixed budget, timing has a large effect on worst-group accuracy. Putting counterexamples in the last quarter beat putting them in the first quarter on both datasets. On Waterbirds it was the best schedule with both architectures and both learning-rate schedules. The effect depends on how the model is trained and selected: with validation group labels for checkpoint selection, early exposure is nearly as good as \sch{late}.
+
+\textbf{Practical reading.} If training group labels are available and training runs to a fixed length, saving the counterexamples for the end is a small change to the data sampler. In our runs it cost 0.5 points of average accuracy with a constant learning rate and 1.6 with cosine decay. If group-labeled validation data are available, DFR gives much higher worst-group accuracy in every setting we tried, but at a larger cost in average accuracy (from 96.5\% to 89.4\% with ResNet-18).
+
+\textbf{Limitations.}
+\begin{itemize}
+\item \emph{Late exposure is also concentrated exposure.} In \sch{win3}, 80\% of presentations in the last quarter are counterexamples, so the network ends on almost reversed statistics. Concentration alone cannot explain the result, since \sch{win0} is equally concentrated and performs worst. The combination of the two may still matter.
+\item \emph{Scale.} We use two image datasets, one model family, one optimizer and one base learning rate. CelebA uses a subset, so its numbers cannot be compared with published ones. Its test set has only 180 blond men, so one image changes the metric by 0.56 points.
+\item \emph{Baselines.} Group DRO and balanced sampling were not tuned, and they use a larger share of counterexamples.
+\item \emph{Exploratory parts.} We added the freezing, memorization and robustness experiments after seeing the main results. We tested many comparisons without correction, so intervals that barely exclude zero deserve caution.
+\end{itemize}
+
+\textbf{Future work.} The clearest next step is to separate memorization from forgetting using more counterexample images, stronger augmentation, or a stopping rule for each group. It would also be useful to ask whether late exposure helps when group labels are inferred and not given.
+
+\section{Conclusion}
+
+A small set of counterexamples can be spent well or badly. Shown early, they teach the right rule, but the network loses it as training goes on. Shown at the end, the same number of presentations raises worst-group accuracy on Waterbirds by 20 points over standard training. The advantage of the last quarter over the first carries over to CelebA, but the advantage over standard training does not. Papers that report upsampling or reweighting results should therefore state not only how often minority examples are shown, but also when, and at which epoch the model is evaluated.
+
+\textbf{AI and code acknowledgment.} We used Claude (Anthropic) to help design the experiments, write the notebook code, analyze results and draft this report. The pilot study used OpenAI ChatGPT/Codex for design, code, analysis and writing. We ran all experiments ourselves and are responsible for the content. The code uses PyTorch, torchvision and scikit-learn. We implemented DFR and group DRO from their papers' descriptions. Waterbirds comes from the WILDS copy~\cite{koh2021}, and CelebA from the \texttt{flwrlabs/celeba} mirror.
+
+\FloatBarrier
+{\small
+\begin{thebibliography}{99}
+\setlength{\itemsep}{1pt}
+\bibitem{achille2019} A.~Achille, M.~Rovere, and S.~Soatto. Critical learning periods in deep networks. In \emph{ICLR}, 2019.
+\bibitem{deng2023} Y.~Deng, Y.~Yang, B.~Mirzasoleiman, and Q.~Gu. Robust learning with progressive data expansion against spurious correlation. In \emph{NeurIPS}, 2023.
+\bibitem{geirhos2020} R.~Geirhos, J.-H.~Jacobsen, C.~Michaelis, R.~Zemel, W.~Brendel, M.~Bethge, and F.~A.~Wichmann. Shortcut learning in deep neural networks. \emph{Nature Machine Intelligence}, 2:665--673, 2020.
+\bibitem{he2016} K.~He, X.~Zhang, S.~Ren, and J.~Sun. Deep residual learning for image recognition. In \emph{CVPR}, 2016.
+\bibitem{idrissi2022} B.~Y.~Idrissi, M.~Arjovsky, M.~Pezeshki, and D.~Lopez-Paz. Simple data balancing achieves competitive worst-group-accuracy. In \emph{CLeaR}, PMLR 177:336--351, 2022.
+\bibitem{izmailov2022} P.~Izmailov, P.~Kirichenko, N.~Gruver, and A.~G.~Wilson. On feature learning in the presence of spurious correlations. In \emph{NeurIPS}, 2022.
+\bibitem{kirichenko2023} P.~Kirichenko, P.~Izmailov, and A.~G.~Wilson. Last layer re-training is sufficient for robustness to spurious correlations. In \emph{ICLR}, 2023.
+\bibitem{koh2021} P.~W.~Koh, S.~Sagawa, et al. WILDS: A benchmark of in-the-wild distribution shifts. In \emph{ICML}, 2021.
+\bibitem{labonte2024} T.~LaBonte, J.~C.~Hill, X.~Zhang, V.~Muthukumar, and A.~Kumar. The group robustness is in the details: Revisiting finetuning under spurious correlations. In \emph{NeurIPS}, 2024.
+\bibitem{liu2021jtt} E.~Z.~Liu, B.~Haghgoo, A.~S.~Chen, A.~Raghunathan, P.~W.~Koh, S.~Sagawa, P.~Liang, and C.~Finn. Just train twice: Improving group robustness without training group information. In \emph{ICML}, 2021.
+\bibitem{liu2015} Z.~Liu, P.~Luo, X.~Wang, and X.~Tang. Deep learning face attributes in the wild. In \emph{ICCV}, 2015.
+\bibitem{sagawa2020dro} S.~Sagawa, P.~W.~Koh, T.~B.~Hashimoto, and P.~Liang. Distributionally robust neural networks for group shifts: On the importance of regularization for worst-case generalization. In \emph{ICLR}, 2020.
+\bibitem{sagawa2020over} S.~Sagawa, A.~Raghunathan, P.~W.~Koh, and P.~Liang. An investigation of why overparameterization exacerbates spurious correlations. In \emph{ICML}, 2020.
+\bibitem{selvaraju2017} R.~R.~Selvaraju, M.~Cogswell, A.~Das, R.~Vedantam, D.~Parikh, and D.~Batra. Grad-CAM: Visual explanations from deep networks via gradient-based localization. In \emph{ICCV}, 2017.
+\bibitem{toneva2019} M.~Toneva, A.~Sordoni, R.~Tachet des Combes, A.~Trischler, Y.~Bengio, and G.~J.~Gordon. An empirical study of example forgetting during deep neural network learning. In \emph{ICLR}, 2019.
+\end{thebibliography}
+}
+
+\end{document}

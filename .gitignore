@@ -8,3 +8,5 @@ __pycache__/
 .study/
 .DS_Store
 .ruff_cache/
+
+report/overleaf.zip
