@@ -2,7 +2,7 @@
 
 **Timing and shortcut learning at a fixed exposure budget**
 NYU Tandon, CS-GY 6953 Deep Learning, Fall 2026, Project 3
-Viral Dalal, Shashwat Nimesh Shah, Aditya Patil
+Viral Dalal, Shashwat Shah, Aditya Patil
 
 [Report (PDF)](report/report.pdf) · [Waterbirds notebook](notebooks/Waterbirds_Timing.ipynb) · [CelebA notebook](notebooks/CelebA_Timing.ipynb) · [Pilot study](pilot_mnist)
 

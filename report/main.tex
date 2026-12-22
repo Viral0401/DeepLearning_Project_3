@@ -37,7 +37,7 @@
 {\LARGE\bfseries When Should a Network See the Counterexamples?\\[3pt]
 \Large Timing and Shortcut Learning at a Fixed Exposure Budget\par}
 \vspace{7pt}
-{\large Viral Dalal \quad Shashwat Nimesh Shah \quad Aditya Patil}\\[2pt]
+{\large Viral Dalal \quad Shashwat Shah \quad Aditya Patil}\\[2pt]
 CS-GY 6953 Deep Learning, Fall 2026, Project 3 \quad NYU Tandon School of Engineering\\[2pt]
 Code: \url{https://github.com/Viral0401/DeepLearning_Project_3}
 \end{center}
@@ -48,9 +48,9 @@ Classifiers often rely on shortcuts, such as recognizing a waterbird by the wate
 \end{quote}
 
 \textbf{Contributions.}
-\emph{Viral Dalal} led the main study in this report: the design and execution of the Waterbirds and CelebA experiments, the DFR reproduction and group DRO baseline, the robustness, freezing and memorization experiments, and their analysis. In the pilot study, Viral covered the CNN, residual network and MLP experiments.
-\emph{Shashwat Nimesh Shah} covered the original research question, the equal-budget exposure schedules and the matched final-epoch controls of the pilot study, which the main study builds on, and set up the original pilot repository.
-\emph{Aditya Patil} covered the prediction audits, the cross-dataset comparisons and the failure-case visualizations of the pilot study.
+\emph{Viral Dalal}: Waterbirds and CelebA experiments, DFR and group DRO baselines, robustness, freezing and memorization tests; CNN, residual network and MLP experiments in the pilot study.
+\emph{Shashwat Shah}: original research question, equal-budget exposure schedules, matched final-epoch controls and code repository for the pilot study.
+\emph{Aditya Patil}: prediction audits, cross-dataset comparisons and failure-case visualizations for the pilot study.
 
 \section{Introduction}
 
@@ -78,7 +78,7 @@ Our contributions are:
 
 \textbf{Training dynamics.} Two findings are close to ours. Idrissi et al.\ report that reweighting methods peak early in worst-group accuracy and then degrade, and LaBonte et al.~\cite{labonte2024} attribute a similar collapse under class-balanced upsampling to overfitting the minority group. Sagawa et al.~\cite{sagawa2020over} link the problem to models memorizing minority examples. We do not claim to have discovered this degradation. Those studies generally hold the sampling rate constant over training. We instead vary the timing at a fixed total, which separates \emph{when} counterexamples appear from \emph{how many} there are. More broadly, early training can shape a network permanently~\cite{achille2019}, and networks can forget examples they once classified correctly~\cite{toneva2019}, so in principle either early or late exposure could win.
 
-\textbf{Our pilot study.} We first studied timing on MNIST with a colored patch as the shortcut. With total patch exposure fixed, introducing the patch gradually gave 32.3 points higher accuracy under conflicting colors than removing it gradually (ten paired seeds, 95\% interval \ci{25.8}{38.9}). The effect did not appear on Fashion-MNIST or with an MLP. That study used small models, and most of its images simply lacked the shortcut and did not contradict it. The present study moves to a standard benchmark, pretrained networks and true counterexamples. The pilot code and results are in the repository.
+\textbf{Our pilot study.} We first studied timing on MNIST with a colored patch as the shortcut. With total patch exposure fixed, introducing the patch gradually gave 32.3 points higher accuracy under conflicting colors than removing it gradually (ten paired seeds, 95\% interval \ci{25.8}{38.9}). The effect did not appear on Fashion-MNIST or with an MLP. That study used small models, and in its timing experiments the patch was either correct or absent, so no training image contradicted the shortcut. The present study moves to a standard benchmark, pretrained networks and true counterexamples. The pilot code and results are in the repository.
 
 \section{Methodology}
 
@@ -241,7 +241,7 @@ ERM & 54.0 & 56.7 & 52.1 & 55.0\\
 \end{tabular}
 \end{table}
 
-\textbf{Checkpoint selection} (Table~\ref{tab:robust}). If we keep the epoch with the best validation worst-group accuracy, \sch{early} improves from 50.8\% to 69.7\% and its gap to \sch{late} disappears ($0.2$ points in favor of \sch{early}, \ci{-3.5}{3.9}). The selected epoch for \sch{early} is 2.9 on average. Early exposure thus \emph{does} teach the network the right rule. Further training then removes it. This helps to reconcile our results with methods that put balanced data first~\cite{deng2023}. Selection has a price: it needs validation group labels, and the early checkpoints have about one point lower average accuracy. Even with selection, \sch{win3} remains the best schedule under cosine decay.
+\textbf{Checkpoint selection} (Table~\ref{tab:robust}). If we keep the epoch with the best validation worst-group accuracy, \sch{early} improves from 50.8\% to 69.7\% and its gap to \sch{late} disappears ($0.2$ points in favor of \sch{early}, \ci{-3.5}{3.9}). The selected epoch for \sch{early} is 2.9 on average. Early exposure thus \emph{does} reduce the shortcut. Further training then undoes much of this. This helps to reconcile our results with methods that put balanced data first~\cite{deng2023}. Selection has a price: it needs validation group labels, and the early checkpoints have about one point lower average accuracy. Even with selection, \sch{win3} remains the best schedule under cosine decay.
 
 \textbf{Architecture.} ResNet-50 gives the same picture for the large effects: \sch{win3} exceeds ERM by 15.1 points \ci{10.9}{19.4} and \sch{late} by 8.9 \ci{4.2}{13.6}. The smaller \sch{late} versus \sch{fixed} gap is not resolved with five seeds.
 
@@ -299,7 +299,7 @@ Backbone only & 71.9\sd{1.1} & 96.0\sd{0.1} & $-2.2$ \ci{-3.0}{-1.4}\\
 \label{fig:memory}
 \end{figure}
 
-\textbf{Forgetting or memorization?} Figure~\ref{fig:memory} shows two patterns. First, robustness jumps in the first epoch with counterexamples and then declines \emph{while they are still being shown}. With cosine decay, the best epoch for \sch{late} is epoch 11, its first with counterexamples, on all ten seeds. Second, once \sch{early} stops showing them, its validation accuracy falls by about 12 points, yet its loss on the same 56 training images stays below 0.01. The network still classifies the counterexamples it has seen but no longer applies the rule to new ones. This looks like memorization and not like simple forgetting. CelebA shows the same pattern (Figure~\ref{fig:celeba}): \sch{win0} starts above 70\% and ends below 30\%, and \sch{win3} loses ground within its own window.
+\textbf{Forgetting or memorization?} Figure~\ref{fig:memory} shows two patterns. First, robustness jumps in the first epoch with counterexamples and then declines \emph{while they are still being shown}. With cosine decay, the best epoch for \sch{late} is epoch 11, its first with counterexamples, on all ten seeds. Second, once \sch{early} stops showing them, its validation accuracy falls by about 12 points, yet its loss on the same 56 training images stays below 0.01. The network still fits the counterexamples it has seen but does worse on new ones. This looks like memorization and not like simple forgetting. CelebA shows the same pattern (Figure~\ref{fig:celeba}): \sch{win0} starts above 70\% and ends below 30\%, and \sch{win3} loses ground within its own window.
 
 This led to a testable prediction, which we wrote down before running the experiment: counterexamples should help more if they are still \emph{fresh} late in training. \sch{blocks4} divides the counterexample images into four disjoint sets and shows one set per quarter. Compared with \sch{fixed}, it has the same images, the same number per epoch and, up to rounding, the same number of views per image. Worst-group accuracy rises by 2.7 points, in the predicted direction, but the interval \ci{-0.7}{6.1} includes zero. With two sets the difference is 1.3 \ci{-0.9}{3.6}. \textbf{The memorization account is consistent with our data but not established.} We chose not to add seeds until the interval excluded zero, because that would invalidate the test.
 
@@ -353,11 +353,11 @@ Repeated counterexamples are memorized & \sch{blocks4}, Figure~\ref{fig:memory} 
 \item \emph{Exploratory parts.} We added the freezing, memorization and robustness experiments after seeing the main results. We tested many comparisons without correction, so intervals that barely exclude zero deserve caution.
 \end{itemize}
 
-\textbf{Future work.} The clearest next step is to separate memorization from forgetting using more counterexample images, stronger augmentation, or a stopping rule for each group. It would also be useful to ask whether late exposure helps when group labels are inferred and not given.
+\textbf{Future work.} The clearest next step is to separate memorization from forgetting using more counterexample images, stronger augmentation, or a stopping rule for each group. It would also be useful to ask whether late exposure helps when group labels are inferred instead of given.
 
 \section{Conclusion}
 
-A small set of counterexamples can be spent well or badly. Shown early, they teach the right rule, but the network loses it as training goes on. Shown at the end, the same number of presentations raises worst-group accuracy on Waterbirds by 20 points over standard training. The advantage of the last quarter over the first carries over to CelebA, but the advantage over standard training does not. Papers that report upsampling or reweighting results should therefore state not only how often minority examples are shown, but also when, and at which epoch the model is evaluated.
+A small set of counterexamples can be spent well or badly. Shown early, they reduce the shortcut, but much of that benefit is lost as training goes on. Shown at the end, the same number of presentations raises worst-group accuracy on Waterbirds by 20 points over standard training. The advantage of the last quarter over the first carries over to CelebA, but the advantage over standard training does not. Papers that report upsampling or reweighting results should therefore state not only how often minority examples are shown, but also when, and at which epoch the model is evaluated.
 
 \textbf{AI and code acknowledgment.} We used Claude (Anthropic) to help design the experiments, write the notebook code, analyze results and draft this report. The pilot study used OpenAI ChatGPT/Codex for design, code, analysis and writing. We ran all experiments ourselves and are responsible for the content. The code uses PyTorch, torchvision and scikit-learn. We implemented DFR and group DRO from their papers' descriptions. Waterbirds comes from the WILDS copy~\cite{koh2021}, and CelebA from the \texttt{flwrlabs/celeba} mirror.
 
